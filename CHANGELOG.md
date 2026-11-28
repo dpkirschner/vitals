@@ -5,6 +5,19 @@ from 0 each month). Each section is drafted from commit subjects by
 git-cliff (`cliff.toml`) through `scripts/release.py`; big releases open
 with a short summary. See `docs/RELEASING.md`.
 
+## v2026.11.8 (2026-11-28)
+
+Import stops storing per-record metadata, which nothing read. Schema v4
+drops the table and VACUUMs once on first open, so the DB file shrinks
+by about a third. Workouts keep their metadata.
+
+**Schema bump (v4).** Rolling back needs
+`scripts/deploy.sh rollback --restore-db`.
+
+### Features
+
+- store: Drop record_metadata, VACUUM once and truncate the WAL (ho-h7e) ([0bf6f4e](https://github.com/dpkirschner/vitals/commit/0bf6f4e))
+
 ## v2026.11.7 (2026-11-27)
 
 ### Features
