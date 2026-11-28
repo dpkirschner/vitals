@@ -113,7 +113,9 @@ pub fn dispatch(remote: &Remote, cmd: &Cmd) -> Result<String, Fail> {
         opt_ts(s, f).map(|v| v.map(|v| v.to_string()))
     };
     match cmd {
-        Cmd::Backup { .. } => Err(usage("backup reads the DB file directly; drop --server")),
+        Cmd::Backup { .. } | Cmd::Dump | Cmd::RestoreDump { .. } => Err(usage(
+            "backup, dump and restore-dump work on the DB file directly; drop --server",
+        )),
         Cmd::Oura { .. } => Err(usage("oura runs on the host with the DB; drop --server")),
         Cmd::Import { .. } => {
             Err(usage("import reads a LOCAL file into a LOCAL db; drop --server and run it on the server host"))

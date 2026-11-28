@@ -134,5 +134,6 @@ Without `--json`, output is text and errors go to stderr as `error: ...`.
 | 5 | unreachable: a service is down, slow or rate-limited | server unreachable, HTTP 502/503/504/429, an Oura sync failure |
 | 6 | denied: credentials refused or unreadable | HTTP 401, unreadable `VITALS_DB_KEY_FILE`, Oura not configured |
 | 7 | refused: a guard said no | HTTP 403: the read-only token on a raw route |
-`vitals backup --to PATH` writes a verified snapshot of the DB (local only;
-see DEPLOYMENT §7).
+`vitals backup --to PATH` writes a verified snapshot of the DB; `vitals dump`
+streams a plaintext SQL dump to stdout and `vitals restore-dump --to PATH`
+loads one from stdin (all local only; see DEPLOYMENT §7).
