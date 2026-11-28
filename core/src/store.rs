@@ -49,13 +49,6 @@ CREATE UNIQUE INDEX IF NOT EXISTS records_natural ON records(
     type_id, start_ts, source_id, end_ts, IFNULL(value_num, ''), IFNULL(value_text, '')
 );
 
-CREATE TABLE IF NOT EXISTS record_metadata (
-    record_id INTEGER NOT NULL REFERENCES records(id),
-    key TEXT NOT NULL,
-    value TEXT NOT NULL,
-    PRIMARY KEY (record_id, key)
-) WITHOUT ROWID;
-
 CREATE TABLE IF NOT EXISTS workouts (
     id INTEGER PRIMARY KEY,
     -- activity|start_ts|end_ts|source — the export has no workout ids either.
@@ -181,7 +174,8 @@ CREATE TABLE IF NOT EXISTS oura_sync_log (
 /// - v1: initial schema.
 /// - v2: `daily` rebuilt for the sleep-block rule.
 /// - v3: `oura_docs` and `oura_sync_log` (new tables only, from SCHEMA).
-const SCHEMA_VERSION: i64 = 3;
+/// - v4: `record_metadata` dropped (nothing read it; it was ~half the file).
+const SCHEMA_VERSION: i64 = 4;
 
 pub struct Store {
     pub(crate) conn: Connection,
@@ -233,6 +227,12 @@ impl Store {
         if version < 2 {
             // v2: sleep rolls up by block, with naps apart (INVARIANTS #3).
             self.rebuild_all_rollups()?;
+        }
+        if version < 4 {
+            // v4: drop record_metadata, then VACUUM once to hand the pages
+            // back. VACUUM can't run in a transaction; none is open here.
+            self.conn.execute_batch("DROP TABLE IF EXISTS record_metadata")?;
+            self.conn.execute_batch("VACUUM")?;
         }
         self.conn
             .pragma_update(None, "user_version", SCHEMA_VERSION)?;
@@ -375,6 +375,28 @@ mod tests {
             )
             .unwrap();
         assert_eq!(n, 1);
+    }
+
+    #[test]
+    fn v3_databases_drop_record_metadata() {
+        let s = Store::open_in_memory().unwrap();
+        s.conn
+            .execute_batch(
+                "CREATE TABLE record_metadata (record_id INTEGER, key TEXT, value TEXT);
+                 INSERT INTO record_metadata VALUES (1, 'k', 'v');",
+            )
+            .unwrap();
+        s.conn.pragma_update(None, "user_version", 3).unwrap();
+        s.run_migrations().unwrap();
+        let n: i64 = s
+            .conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE name = 'record_metadata'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(n, 0);
     }
 
     #[test]

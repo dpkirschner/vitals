@@ -28,7 +28,6 @@ pub struct ImportReport {
     pub export_ts: Option<i64>,
     pub records_added: usize,
     pub records_skipped: usize,
-    pub metadata_added: usize,
     pub workouts_added: usize,
     pub workouts_skipped: usize,
     pub routes_added: usize,
@@ -158,15 +157,6 @@ impl<'a, F: FnMut(&ImportReport)> Importer<'a, F> {
         if n == 0 {
             self.report.records_skipped += 1;
             return Ok(());
-        }
-        let id = conn.last_insert_rowid();
-        if !r.metadata.is_empty() {
-            let mut st = db(conn.prepare_cached(
-                "INSERT OR IGNORE INTO record_metadata(record_id, key, value) VALUES (?1, ?2, ?3)",
-            ))?;
-            for (k, v) in &r.metadata {
-                self.report.metadata_added += db(st.execute(params![id, k, v]))?;
-            }
         }
         self.report.records_added += 1;
         self.touch(local_date(r.start_ts, r.tz_offset_min));
@@ -492,7 +482,6 @@ mod tests {
         assert_eq!(r.route_points_added, 3);
         assert_eq!(r.routes_missing, 0);
         assert_eq!(r.activity_upserted, 2);
-        assert_eq!(r.metadata_added, 2);
         assert!(r.export_ts.is_some());
         assert!(r.days_rebuilt > 0);
 

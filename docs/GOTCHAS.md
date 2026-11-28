@@ -27,6 +27,7 @@
 - **Samples that span midnight** count toward the local day they start on.
 - **Today is partial.** An export stops mid-day. The next import fills in the rest
   of that day and rebuilds its rollup.
-- **HRV beat-to-beat lists** (`InstantaneousBeatsPerMinute`) are not stored. The
-  SDNN value and its metadata are.
+- **Record metadata is not stored** (since schema v4), including HRV
+  beat-to-beat lists. Records keep their value, unit and time zone;
+  workouts keep theirs in `metadata_json`.
 - **Clinical records and `export_cda.xml`** are not imported.
