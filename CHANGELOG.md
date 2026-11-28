@@ -5,6 +5,12 @@ from 0 each month). Each section is drafted from commit subjects by
 git-cliff (`cliff.toml`) through `scripts/release.py`; big releases open
 with a short summary. See `docs/RELEASING.md`.
 
+## v2026.11.7 (2026-11-27)
+
+### Features
+
+- backup: `vitals dump` streams a stable plaintext SQL dump to stdout for a deduplicating, client-side-encrypting backup tool (`restic backup --stdin-from-command`), so a night's new rows upload about a MB instead of the whole encrypted DB. `vitals restore-dump --to` loads one into a new DB (encrypted when a key is set) and refuses a cut-off dump or one whose row counts don't match. No schema change. (ho-5nv) ([7b3a660](https://github.com/dpkirschner/vitals/commit/7b3a660))
+
 ## v2026.11.6 (2026-11-14)
 
 ### Features
