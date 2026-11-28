@@ -231,15 +231,16 @@ impl Store {
         if version < 4 {
             // v4: drop record_metadata, then VACUUM once to hand the pages
             // back. VACUUM can't run in a transaction; none is open here.
-            self.conn.execute_batch("DROP TABLE IF EXISTS record_metadata")?;
+            self.conn
+                .execute_batch("DROP TABLE IF EXISTS record_metadata")?;
             self.conn.execute_batch("VACUUM")?;
             // In WAL mode VACUUM writes the whole new file into the WAL;
             // truncate it, or the -wal file keeps the space we just freed.
-            let _: (i64, i64, i64) = self.conn.query_row(
-                "PRAGMA wal_checkpoint(TRUNCATE)",
-                [],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-            )?;
+            let _: (i64, i64, i64) =
+                self.conn
+                    .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| {
+                        Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+                    })?;
         }
         self.conn
             .pragma_update(None, "user_version", SCHEMA_VERSION)?;
