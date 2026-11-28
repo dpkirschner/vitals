@@ -21,7 +21,6 @@ from the sample's own offset, never from the machine's timezone (INVARIANTS #5).
 | `sources` | `name` UNIQUE | e.g. a watch or phone name. Part of the record dedupe key. |
 | `devices` | `description` UNIQUE | Normalized `HKDevice` string with its memory address stripped. Informational only. |
 | `records` | natural key (below) | Quantity samples use `value_num`. Category samples (sleep stages, events) use `value_text`. Each keeps its own `unit`. |
-| `record_metadata` | (`record_id`, `key`) | MetadataEntry pairs. HRV beat-to-beat lists are not stored. |
 | `workouts` | `natural_key` = `activity\|start\|end\|source` | Includes `metadata_json` and `duration_s`. |
 | `workout_stats` | (`workout_id`, `type`) | sum, avg, min and max with their unit. Legacy `totalDistance` and `totalEnergyBurned` attributes are folded in here. |
 | `workout_events` | `id` | Segments, laps, pauses. |
