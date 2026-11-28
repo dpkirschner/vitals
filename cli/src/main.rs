@@ -42,6 +42,16 @@ pub(crate) enum Cmd {
         #[arg(long)]
         to: String,
     },
+    /// Plaintext SQL dump of the DB to stdout, for `restic backup
+    /// --stdin-from-command`. A summary line goes to stderr. Local only.
+    Dump,
+    /// Load a `dump` from stdin into a new DB at --to (encrypted when a DB
+    /// key is set) and verify its row counts. Local only.
+    RestoreDump {
+        /// The new DB (must not exist).
+        #[arg(long)]
+        to: String,
+    },
     /// Oura ring: connect the account once, then sync (the server also syncs
     /// on its own). Needs the `oura` build feature and OURA_* settings.
     /// Local only.
@@ -248,6 +258,45 @@ fn cmd_backup(db: &str, to: &str, json: bool) -> CliResult {
     Ok(())
 }
 
+/// `dump` also opens the DB without migrating (see `core::dump`).
+fn cmd_dump(db: &str) -> CliResult {
+    let key = db_key()?;
+    let stdout = std::io::stdout();
+    let mut out = std::io::BufWriter::with_capacity(1 << 20, stdout.lock());
+    let s = vitals_core::dump::dump_db(db, key.as_deref(), &mut out)?;
+    eprintln!(
+        "dumped {db}: schema v{}, {} tables, {} rows",
+        s.schema_version,
+        s.tables.len(),
+        s.total_rows()
+    );
+    Ok(())
+}
+
+fn cmd_restore_dump(to: &str, json: bool) -> CliResult {
+    let key = db_key()?;
+    let stdin = std::io::stdin();
+    let mut input = std::io::BufReader::with_capacity(1 << 20, stdin.lock());
+    let r = vitals_core::dump::restore_dump(&mut input, to, key.as_deref())?;
+    if json {
+        return json_out(&r);
+    }
+    println!(
+        "restored → {}: {:.1} MB, {}, schema v{}, {} tables, {} rows, integrity ok",
+        r.path,
+        r.bytes as f64 / 1_048_576.0,
+        if r.encrypted {
+            "encrypted"
+        } else {
+            "plaintext"
+        },
+        r.schema_version,
+        r.tables.len(),
+        r.total_rows()
+    );
+    Ok(())
+}
+
 /// A sample's wall-clock time at its own offset.
 fn local_time(ts: i64, off: i32) -> String {
     chrono::FixedOffset::east_opt(off * 60)
@@ -281,6 +330,12 @@ fn run(cli: Cli) -> CliResult {
     if let Cmd::Backup { to } = &cli.cmd {
         return cmd_backup(&cli.db, to, cli.json);
     }
+    if let Cmd::Dump = &cli.cmd {
+        return cmd_dump(&cli.db);
+    }
+    if let Cmd::RestoreDump { to } = &cli.cmd {
+        return cmd_restore_dump(to, cli.json);
+    }
     if let Cmd::Oura { cmd } = &cli.cmd {
         #[cfg(feature = "oura")]
         return oura::run(&cli.db, cmd, cli.json, || open_store(&cli.db));
@@ -299,7 +354,9 @@ fn run(cli: Cli) -> CliResult {
     }
     let store = open_store(&cli.db)?;
     match &cli.cmd {
-        Cmd::Backup { .. } | Cmd::Oura { .. } => unreachable!("handled above"),
+        Cmd::Backup { .. } | Cmd::Dump | Cmd::RestoreDump { .. } | Cmd::Oura { .. } => {
+            unreachable!("handled above")
+        }
         Cmd::Import { path } => {
             let r = import_path(&store, path, |r| {
                 eprint!(

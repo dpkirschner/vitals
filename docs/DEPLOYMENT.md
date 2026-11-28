@@ -236,7 +236,8 @@ That route still requires the token. Being on the box is not authorization.
 
 Every read subcommand (`status`, `types`, `records`, `series`, `daily`,
 `sleep`, `activity`, `workouts`, `workout`, `route`) works in server mode and
-prints the same JSON as local `--json`. `import`, `backup` and `oura` are local only.
+prints the same JSON as local `--json`. `import`, `backup`, `dump`,
+`restore-dump` and `oura` are local only.
 
 ## 7. Backups
 
@@ -258,6 +259,34 @@ encryption` (as release builds are) for an encrypted DB.
 
 To restore, stop the daemon, put the snapshot in place as `vitals.db` (remove
 any old `vitals.db-wal` and `vitals.db-shm`), and start it again.
+
+### Off-machine: stream a dump
+
+An encrypted snapshot shares no bytes with the last one (SQLCipher picks fresh
+IVs for every page), so a deduplicating backup tool uploads the whole DB each
+time. For the nightly off-machine backup, stream a plaintext SQL dump into a
+tool that encrypts on this side instead. With restic:
+
+```
+restic backup --stdin-from-command --stdin-filename vitals.sql -- vitals --db "$DB" dump
+```
+
+with `VITALS_DB_KEY_FILE` set as above. The plaintext only exists in the pipe.
+The dump is stable text (tables by name, rows in key order, no indexes, no
+timestamps), so a night that adds a few rows uploads about a MB. It reads one
+consistent snapshot, never migrates, and ends with a line holding every
+table's row count. If `dump` fails, restic saves no snapshot.
+
+To restore, load it into a new DB, encrypted with the key in the environment
+and checked against that end line (integrity, schema version, row counts):
+
+```
+restic dump latest /vitals.sql | vitals restore-dump --to "$NEW_DB"
+```
+
+A cut-off dump is refused and leaves nothing at `--to`. Rebuilding the indexes
+takes about a minute per 3M rows. Then put `$NEW_DB` in place as above. The
+stock `sqlite3` shell also loads a dump, into a plaintext DB.
 
 ## 8. Oura ring (optional)
 

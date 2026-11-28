@@ -5,6 +5,7 @@
 pub mod backup;
 pub mod build;
 pub mod chart;
+pub mod dump;
 pub mod geo;
 pub mod health_export;
 pub mod import;
