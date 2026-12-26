@@ -113,7 +113,7 @@ pub fn dispatch(remote: &Remote, cmd: &Cmd) -> Result<String, Fail> {
         opt_ts(s, f).map(|v| v.map(|v| v.to_string()))
     };
     match cmd {
-        Cmd::Backup { .. } | Cmd::Dump | Cmd::RestoreDump { .. } => Err(usage(
+        Cmd::Backup { .. } | Cmd::Dump { .. } | Cmd::RestoreDump { .. } => Err(usage(
             "backup, dump and restore-dump work on the DB file directly; drop --server",
         )),
         Cmd::Oura { .. } => Err(usage("oura runs on the host with the DB; drop --server")),

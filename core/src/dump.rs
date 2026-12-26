@@ -23,6 +23,11 @@
 //!    schema version and every table's row count. A dump without it was cut
 //!    off, and `restore_dump` refuses it.
 //!
+//! `Scope::Oura` keeps every table but writes only the rows that came from
+//! Oura (ho-h6l). The rest is an Apple Health import, which can be loaded
+//! again from its export. The end line counts the rows written, so
+//! `restore_dump` verifies either kind the same way.
+//!
 //! The dump opens the DB without migrating (like `backup`) and reads it in
 //! one transaction, so it is a consistent snapshot while the server writes.
 
@@ -39,6 +44,26 @@ pub const HEADER: &str = "-- vitals dump v1";
 const END: &str = "-- vitals dump end: ";
 /// Complete statements are run in batches of about this many bytes.
 const BATCH_BYTES: usize = 1 << 20;
+
+/// Which rows a dump holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Scope {
+    /// Every row of every table.
+    All,
+    /// Oura documents, the sync log and the `oura_*` daily metrics.
+    Oura,
+}
+
+impl Scope {
+    /// The SQL condition for `table`'s rows; None = all of them.
+    fn filter(self, table: &str) -> Option<&'static str> {
+        match (self, table) {
+            (Scope::All, _) | (Scope::Oura, "oura_docs" | "oura_sync_log") => None,
+            (Scope::Oura, "daily") => Some("substr(metric, 1, 5) = 'oura_'"),
+            (Scope::Oura, _) => Some("0"),
+        }
+    }
+}
 
 /// What a dump holds: the end line's contents.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -59,7 +84,12 @@ fn ident(name: &str) -> String {
 
 /// Write a dump of `src` to `out`. `key` is the SQLCipher key (None =
 /// plaintext DB).
-pub fn dump_db(src: &str, key: Option<&str>, out: &mut dyn Write) -> Result<DumpSummary, String> {
+pub fn dump_db(
+    src: &str,
+    key: Option<&str>,
+    scope: Scope,
+    out: &mut dyn Write,
+) -> Result<DumpSummary, String> {
     check_key_support(key)?;
     if !Path::new(src).is_file() {
         return Err(format!("{src}: no such database"));
@@ -73,12 +103,12 @@ pub fn dump_db(src: &str, key: Option<&str>, out: &mut dyn Write) -> Result<Dump
     )?;
     conn.execute_batch("BEGIN")
         .map_err(|e| format!("dump {src}: {e}"))?;
-    let result = write_dump(&conn, out);
+    let result = write_dump(&conn, scope, out);
     let _ = conn.execute_batch("COMMIT");
     result
 }
 
-fn write_dump(conn: &Connection, out: &mut dyn Write) -> Result<DumpSummary, String> {
+fn write_dump(conn: &Connection, scope: Scope, out: &mut dyn Write) -> Result<DumpSummary, String> {
     let db = |e: rusqlite::Error| format!("dump: {e}");
     let io = |e: std::io::Error| format!("dump: write: {e}");
 
@@ -105,13 +135,13 @@ fn write_dump(conn: &Connection, out: &mut dyn Write) -> Result<DumpSummary, Str
     let mut written = Vec::with_capacity(tables.len());
     for (name, sql) in &tables {
         writeln!(out, "{sql};").map_err(io)?;
-        let rows = write_rows(conn, name, out)?;
+        let rows = write_rows(conn, name, scope.filter(name), out)?;
         written.push(TableCount {
             table: name.clone(),
             rows,
         });
     }
-    if written != counts {
+    if scope == Scope::All && written != counts {
         return Err("dump: rows written differ from the table counts".into());
     }
 
@@ -132,7 +162,7 @@ fn write_dump(conn: &Connection, out: &mut dyn Write) -> Result<DumpSummary, Str
 
     let summary = DumpSummary {
         schema_version: version,
-        tables: counts,
+        tables: written,
     };
     let json = serde_json::to_string(&summary).map_err(|e| format!("dump: {e}"))?;
     writeln!(out, "COMMIT;\n{END}{json}").map_err(io)?;
@@ -140,8 +170,14 @@ fn write_dump(conn: &Connection, out: &mut dyn Write) -> Result<DumpSummary, Str
     Ok(summary)
 }
 
-/// One `INSERT` line per row, in key order. Returns the row count.
-fn write_rows(conn: &Connection, table: &str, out: &mut dyn Write) -> Result<i64, String> {
+/// One `INSERT` line per row matching `filter`, in key order. Returns the
+/// row count.
+fn write_rows(
+    conn: &Connection,
+    table: &str,
+    filter: Option<&str>,
+    out: &mut dyn Write,
+) -> Result<i64, String> {
     let db = |e: rusqlite::Error| format!("dump {table}: {e}");
     let cols: Vec<(String, i64)> = conn
         .prepare("SELECT name, pk FROM pragma_table_info(?1) ORDER BY cid")
@@ -173,8 +209,9 @@ fn write_rows(conn: &Connection, table: &str, out: &mut dyn Write) -> Result<i64
         .collect::<Vec<_>>()
         .join(" || ',' || ");
     let sql = format!(
-        "SELECT 'INSERT INTO ' || ?1 || ' VALUES(' || {values} || ');' FROM {} ORDER BY {order}",
-        ident(table)
+        "SELECT 'INSERT INTO ' || ?1 || ' VALUES(' || {values} || ');' FROM {} WHERE {} ORDER BY {order}",
+        ident(table),
+        filter.unwrap_or("1")
     );
     let mut stmt = conn.prepare(&sql).map_err(db)?;
     let mut rows = stmt.query([ident(table)]).map_err(db)?;
@@ -328,7 +365,7 @@ mod tests {
 
     fn dump(src: &str) -> String {
         let mut out = Vec::new();
-        dump_db(src, None, &mut out).unwrap();
+        dump_db(src, None, Scope::All, &mut out).unwrap();
         String::from_utf8(out).unwrap()
     }
 
@@ -390,6 +427,36 @@ mod tests {
         assert_eq!(all_rows(&src, q), all_rows(&to, q));
         Store::open(&to).unwrap();
         drop(live);
+    }
+
+    #[test]
+    fn oura_scope_leaves_out_everything_else() {
+        let dir = TempDir::new("dump-oura");
+        let (src, to) = (dir.path("live.db"), dir.path("restored.db"));
+        let live = sample(&src);
+        live.conn
+            .execute_batch(
+                "INSERT INTO oura_docs VALUES ('sleep', 'synthetic-1', '2024-01-02', '{\"a\":1}', 5);
+                 INSERT INTO oura_sync_log VALUES (1, 5, NULL, 1, 0, 0, NULL, 9);
+                 INSERT INTO daily (date, metric, value) VALUES ('2024-01-02', 'oura_steps', 7);",
+            )
+            .unwrap();
+        let mut out = Vec::new();
+        let s = dump_db(&src, None, Scope::Oura, &mut out).unwrap();
+        assert_eq!(s.total_rows(), 3);
+        let text = String::from_utf8(out).unwrap();
+        assert!(!text.contains("Synthetic Watch"));
+
+        let r = restore(&text, &to).unwrap();
+        assert_eq!(r.tables, s.tables);
+        let q = "SELECT kind || id || day || json || fetched_ts FROM oura_docs";
+        assert_eq!(all_rows(&src, q), all_rows(&to, q));
+        let q = "SELECT date || metric || quote(value) FROM daily";
+        assert_eq!(all_rows(&to, q), ["2024-01-02oura_steps7.0"]);
+        // Every table is there, and the result opens as a store.
+        let q = "SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name";
+        assert_eq!(all_rows(&src, q), all_rows(&to, q));
+        Store::open(&to).unwrap();
     }
 
     #[test]
@@ -461,7 +528,7 @@ mod tests {
     fn missing_source_creates_nothing() {
         let dir = TempDir::new("dump-missing");
         let src = dir.path("nope.db");
-        assert!(dump_db(&src, None, &mut Vec::new()).is_err());
+        assert!(dump_db(&src, None, Scope::All, &mut Vec::new()).is_err());
         assert!(!Path::new(&src).exists());
     }
 }
@@ -479,9 +546,9 @@ mod encryption_tests {
         let live = Store::open_encrypted(&src, "correct horse").unwrap();
         add_sources(&live, &["Synthetic Watch"]);
         let mut out = Vec::new();
-        assert!(dump_db(&src, Some("wrong key"), &mut out).is_err());
+        assert!(dump_db(&src, Some("wrong key"), Scope::All, &mut out).is_err());
         out.clear();
-        dump_db(&src, Some("correct horse"), &mut out).unwrap();
+        dump_db(&src, Some("correct horse"), Scope::All, &mut out).unwrap();
         let r = restore_dump(&mut out.as_slice(), &to, Some("correct horse")).unwrap();
         assert!(r.encrypted);
         let restored = Store::open_encrypted(&to, "correct horse").unwrap();
