@@ -277,6 +277,11 @@ timestamps), so a night that adds a few rows uploads about a MB. It reads one
 consistent snapshot, never migrates, and ends with a line holding every
 table's row count. If `dump` fails, restic saves no snapshot.
 
+`dump --only oura` leaves out the Apple Health data: it writes the Oura
+documents, the sync log and the `oura_*` daily metrics, and creates the other
+tables empty. The dump is small, but Apple Health then has no off-machine copy
+here. After a restore, import an `export.zip` again to get it back.
+
 To restore, load it into a new DB, encrypted with the key in the environment
 and checked against that end line (integrity, schema version, row counts):
 

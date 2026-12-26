@@ -44,7 +44,13 @@ pub(crate) enum Cmd {
     },
     /// Plaintext SQL dump of the DB to stdout, for `restic backup
     /// --stdin-from-command`. A summary line goes to stderr. Local only.
-    Dump,
+    Dump {
+        /// Dump only the rows from this source. Every table is still
+        /// created, so `restore-dump` gives a working DB without the
+        /// Apple Health data (re-import that from its export).
+        #[arg(long, value_enum)]
+        only: Option<DumpOnly>,
+    },
     /// Load a `dump` from stdin into a new DB at --to (encrypted when a DB
     /// key is set) and verify its row counts. Local only.
     RestoreDump {
@@ -258,12 +264,22 @@ fn cmd_backup(db: &str, to: &str, json: bool) -> CliResult {
     Ok(())
 }
 
+/// What `dump --only` accepts.
+#[derive(Clone, Copy, Debug, clap::ValueEnum)]
+enum DumpOnly {
+    Oura,
+}
+
 /// `dump` also opens the DB without migrating (see `core::dump`).
-fn cmd_dump(db: &str) -> CliResult {
+fn cmd_dump(db: &str, only: Option<DumpOnly>) -> CliResult {
+    let scope = match only {
+        None => vitals_core::dump::Scope::All,
+        Some(DumpOnly::Oura) => vitals_core::dump::Scope::Oura,
+    };
     let key = db_key()?;
     let stdout = std::io::stdout();
     let mut out = std::io::BufWriter::with_capacity(1 << 20, stdout.lock());
-    let s = vitals_core::dump::dump_db(db, key.as_deref(), &mut out)?;
+    let s = vitals_core::dump::dump_db(db, key.as_deref(), scope, &mut out)?;
     eprintln!(
         "dumped {db}: schema v{}, {} tables, {} rows",
         s.schema_version,
@@ -330,8 +346,8 @@ fn run(cli: Cli) -> CliResult {
     if let Cmd::Backup { to } = &cli.cmd {
         return cmd_backup(&cli.db, to, cli.json);
     }
-    if let Cmd::Dump = &cli.cmd {
-        return cmd_dump(&cli.db);
+    if let Cmd::Dump { only } = &cli.cmd {
+        return cmd_dump(&cli.db, *only);
     }
     if let Cmd::RestoreDump { to } = &cli.cmd {
         return cmd_restore_dump(to, cli.json);
@@ -354,7 +370,7 @@ fn run(cli: Cli) -> CliResult {
     }
     let store = open_store(&cli.db)?;
     match &cli.cmd {
-        Cmd::Backup { .. } | Cmd::Dump | Cmd::RestoreDump { .. } | Cmd::Oura { .. } => {
+        Cmd::Backup { .. } | Cmd::Dump { .. } | Cmd::RestoreDump { .. } | Cmd::Oura { .. } => {
             unreachable!("handled above")
         }
         Cmd::Import { path } => {
