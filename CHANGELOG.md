@@ -5,6 +5,12 @@ from 0 each month). Each section is drafted from commit subjects by
 git-cliff (`cliff.toml`) through `scripts/release.py`; big releases open
 with a short summary. See `docs/RELEASING.md`.
 
+## v2026.12.0 (2026-12-26)
+
+### Features
+
+- backup: `vitals dump --only oura` writes only the Oura documents, sync log and `oura_*` daily metrics, for a small off-machine backup without the Apple Health import. `restore-dump` loads it into a working DB; re-import an `export.zip` to get Apple Health back. Plain `dump` still writes everything. No schema change. (ho-h6l) ([7fdce5c](https://github.com/dpkirschner/vitals/commit/7fdce5c))
+
 ## v2026.11.8 (2026-11-28)
 
 Import stops storing per-record metadata, which nothing read. Schema v4
